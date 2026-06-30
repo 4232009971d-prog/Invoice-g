@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings — Smart Invoice Extractor Pro</title>
+<link rel="stylesheet" href="css/main.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://unpkg.com/docx@8.5.0/build/index.js"></script>
+<style>
+.settings-panel { max-width:680px; }
+.logo-upload-area {
+  display:flex; align-items:center; gap:16px;
+  padding:16px; background:var(--bg-base); border:1px dashed var(--border); border-radius:var(--r-md);
+}
+.logo-preview {
+  width:64px; height:64px; border-radius:var(--r-md);
+  background:var(--indigo-500); display:flex; align-items:center; justify-content:center;
+  font-size:24px; color:#fff; overflow:hidden; flex-shrink:0;
+}
+.logo-preview img { width:100%; height:100%; object-fit:cover; }
+.theme-options { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.theme-card {
+  border:2px solid var(--border); border-radius:var(--r-lg); padding:16px; cursor:pointer; text-align:center;
+  transition:all var(--dur-fast);
+}
+.theme-card.active { border-color:var(--indigo-500); background:var(--indigo-100); }
+[data-theme="dark"] .theme-card.active { background:rgba(99,102,241,.1); }
+.theme-preview-box { height:60px; border-radius:var(--r-sm); margin-bottom:10px; }
+.theme-preview-box.light { background:linear-gradient(135deg,#f8fafc,#e2e8f0); border:1px solid #cbd5e1; }
+.theme-preview-box.dark { background:linear-gradient(135deg,#0f172a,#1e293b); border:1px solid #334155; }
+.danger-zone { border:1px solid var(--rose-500); border-radius:var(--r-lg); padding:18px; background:var(--rose-100); }
+[data-theme="dark"] .danger-zone { background:rgba(244,63,94,.07); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast-container"></div>
+<input type="file" id="logo-input" accept="image/*" style="display:none;">
+
+<script src="js/core.js"></script>
+<script src="js/export.js"></script>
+<script>
+Auth.requireAuth();
+initApp('Settings');
+
+let activeTab = 'company';
+let settings = Store.get('settings') || {};
+
+document.addEventListener('DOMContentLoaded', renderPage);
+
+function renderPage() {
+  const content = document.getElementById('page-content');
+  content.innerHTML = `
+  <div class="page-header">
+    <h1>Settings</h1>
+    <p>Configure your application preferences and company information.</p>
+  </div>
+
+  <div class="settings-panel">
+    <div class="settings-tabs">
+      <button class="settings-tab ${activeTab==='company'?'active':''}" onclick="switchTab('company')">🏢 Company</button>
+      <button class="settings-tab ${activeTab==='format'?'active':''}" onclick="switchTab('format')">🌍 Format</button>
+      <button class="settings-tab ${activeTab==='theme'?'active':''}" onclick="switchTab('theme')">🎨 Theme</button>
+      <button class="settings-tab ${activeTab==='ocr'?'active':''}" onclick="switchTab('ocr')">🔍 OCR</button>
+      <button class="settings-tab ${activeTab==='data'?'active':''}" onclick="switchTab('data')">💾 Data</button>
+    </div>
+
+    <div id="tab-content">${renderTab()}</div>
+  </div>`;
+
+  bindTabEvents();
+}
+
+function renderTab() {
+  if (activeTab==='company') return tabCompany();
+  if (activeTab==='format')  return tabFormat();
+  if (activeTab==='theme')   return tabTheme();
+  if (activeTab==='ocr')     return tabOCR();
+  if (activeTab==='data')    return tabData();
+}
+
+function tabCompany() {
+  return `
+  <div class="card">
+    <div class="card-header"><div class="card-title">Company Information</div></div>
+    <div class="card-body">
+      <div class="form-group">
+        <label class="form-label">Company Name</label>
+        <input class="form-control" id="set-company-name" value="${escHtml(settings.companyName||'')}">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Company Logo</label>
+        <div class="logo-upload-area">
+          <div class="logo-preview" id="logo-preview">
+            ${settings.companyLogo ? `<img src="${settings.companyLogo}">` : '🏢'}
+          </div>
+          <div>
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('logo-input').click()">Upload Logo</button>
+            <p class="text-xs text-muted mt-1">PNG or JPG, max 2MB</p>
+          </div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Company Email</label>
+        <input class="form-control" id="set-company-email" value="${escHtml(settings.companyEmail||'')}" placeholder="contact@company.com">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Company Address</label>
+        <textarea class="form-control" rows="2" id="set-company-address">${escHtml(settings.companyAddress||'')}</textarea>
+      </div>
+      <button class="btn btn-primary" onclick="saveCompany()">Save Changes</button>
+    </div>
+  </div>`;
+}
+
+function tabFormat() {
+  return `
+  <div class="card">
+    <div class="card-header"><div class="card-title">Regional Format</div></div>
+    <div class="card-body">
+      <div class="form-group">
+        <label class="form-label">Default Currency</label>
+        <select class="form-control" id="set-currency">
+          ${['USD','EUR','GBP','MYR','SGD','AUD','JPY','CAD'].map(c=>`<option value="${c}" ${settings.currency===c?'selected':''}>${c}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Date Format</label>
+        <select class="form-control" id="set-dateformat">
+          ${['YYYY-MM-DD','MM/DD/YYYY','DD/MM/YYYY','DD-MMM-YYYY'].map(f=>`<option value="${f}" ${settings.dateFormat===f?'selected':''}>${f}</option>`).join('')}
+        </select>
+      </div>
+      <button class="btn btn-primary" onclick="saveFormat()">Save Changes</button>
+    </div>
+  </div>`;
+}
+
+function tabTheme() {
+  const t = Theme.current();
+  return `
+  <div class="card">
+    <div class="card-header"><div class="card-title">Appearance</div></div>
+    <div class="card-body">
+      <label class="form-label">Theme Selection</label>
+      <div class="theme-options mt-2">
+        <div class="theme-card ${t==='light'?'active':''}" onclick="setTheme('light')">
+          <div class="theme-preview-box light"></div>
+          <strong>☀️ Light Mode</strong>
+        </div>
+        <div class="theme-card ${t==='dark'?'active':''}" onclick="setTheme('dark')">
+          <div class="theme-preview-box dark"></div>
+          <strong>🌙 Dark Mode</strong>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function tabOCR() {
+  return `
+  <div class="card">
+    <div class="card-header"><div class="card-title">OCR Engine Settings</div></div>
+    <div class="card-body">
+      <div class="form-group">
+        <label class="form-label">Default OCR Language</label>
+        <select class="form-control" id="set-ocrlang">
+          ${[['eng','English'],['deu','German'],['fra','French'],['spa','Spanish'],['chi_sim','Chinese (Simplified)'],['jpn','Japanese']].map(([v,l])=>`<option value="${v}" ${settings.ocrLang===v?'selected':''}>${l}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Confidence Threshold for Auto-Approval</label>
+        <input type="range" min="80" max="100" value="${settings.confidenceThreshold||95}" class="form-control" id="set-threshold" oninput="document.getElementById('threshold-val').textContent=this.value+'%'">
+        <div class="text-xs text-muted mt-1">Current: <span id="threshold-val">${settings.confidenceThreshold||95}%</span></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;margin-bottom:14px;">
+        <input type="checkbox" id="set-autoclassify" ${settings.autoClassify!==false?'checked':''}> Enable smart auto-classification
+      </label>
+      <button class="btn btn-primary" onclick="saveOCR()">Save Changes</button>
+    </div>
+  </div>`;
+}
+
+function tabData() {
+  const docCount = Docs.all().length;
+  return `
+  <div class="card mb-4">
+    <div class="card-header"><div class="card-title">Data Management</div></div>
+    <div class="card-body">
+      <div class="info-row"><span class="label">Total documents stored</span><span class="value">${docCount}</span></div>
+      <div class="info-row"><span class="label">Storage used (approx.)</span><span class="value">${(JSON.stringify(Docs.all()).length/1024).toFixed(1)} KB</span></div>
+      <div class="flex gap-2 mt-4">
+        <button class="btn btn-secondary" onclick="Exporter.jsonBackup()">💾 Backup All Data (JSON)</button>
+        <button class="btn btn-secondary" onclick="document.getElementById('restore-input').click()">📥 Restore Backup</button>
+        <input type="file" id="restore-input" accept=".json" style="display:none;" onchange="restoreBackup(this.files[0])">
+      </div>
+    </div>
+  </div>
+  <div class="danger-zone">
+    <h3 style="font-size:14px;font-weight:700;color:var(--rose-500);margin-bottom:6px;">⚠️ Danger Zone</h3>
+    <p class="text-sm text-muted mb-4">These actions are irreversible. Please proceed with caution.</p>
+    <button class="btn btn-danger btn-sm" onclick="clearAllData()">Delete All Documents</button>
+  </div>`;
+}
+
+function switchTab(tab) { activeTab = tab; renderPage(); }
+
+function bindTabEvents() {
+  const logoInput = document.getElementById('logo-input');
+  if (logoInput) {
+    logoInput.onchange = e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (file.size > 2*1024*1024) { Toast.error('File too large','Max 2MB allowed.'); return; }
+      const reader = new FileReader();
+      reader.onload = ev => {
+        settings.companyLogo = ev.target.result;
+        document.getElementById('logo-preview').innerHTML = `<img src="${ev.target.result}">`;
+      };
+      reader.readAsDataURL(file);
+    };
+  }
+}
+
+function saveCompany() {
+  settings.companyName = document.getElementById('set-company-name').value;
+  settings.companyEmail = document.getElementById('set-company-email').value;
+  settings.companyAddress = document.getElementById('set-company-address').value;
+  Store.set('settings', settings);
+  Toast.success('Saved', 'Company information updated.');
+}
+function saveFormat() {
+  settings.currency = document.getElementById('set-currency').value;
+  settings.dateFormat = document.getElementById('set-dateformat').value;
+  Store.set('settings', settings);
+  Toast.success('Saved', 'Regional format updated.');
+}
+function setTheme(t) {
+  Theme.set(t);
+  settings.theme = t;
+  Store.set('settings', settings);
+  renderPage();
+  Toast.success('Theme updated', `Switched to ${t} mode.`);
+}
+function saveOCR() {
+  settings.ocrLang = document.getElementById('set-ocrlang').value;
+  settings.confidenceThreshold = +document.getElementById('set-threshold').value;
+  settings.autoClassify = document.getElementById('set-autoclassify').checked;
+  Store.set('settings', settings);
+  Toast.success('Saved', 'OCR settings updated.');
+}
+
+function restoreBackup(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = JSON.parse(e.target.result);
+      if (data.documents) Docs.save(data.documents);
+      if (data.settings) { Store.set('settings', data.settings); settings = data.settings; }
+      Toast.success('Restored!', 'Backup data has been restored.');
+      renderPage();
+    } catch(err) { Toast.error('Restore failed', 'Invalid backup file.'); }
+  };
+  reader.readAsText(file);
+}
+
+function clearAllData() {
+  Modal.confirm('Delete all documents', 'This will permanently delete ALL documents from the system. This cannot be undone.', () => {
+    Docs.save([]);
+    Toast.warning('All data cleared', 'All documents have been deleted.');
+    renderPage();
+  }, true);
+}
+</script>
+</body>
+</html>

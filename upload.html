@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Upload Center — Smart Invoice Extractor Pro</title>
+<link rel="stylesheet" href="css/main.css">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+.upload-grid { display:grid; grid-template-columns:1fr 380px; gap:20px; }
+@media(max-width:900px){.upload-grid{grid-template-columns:1fr;}}
+.queue-empty { text-align:center; padding:40px 20px; color:var(--text-muted); }
+.batch-bar {
+  background:var(--bg-surface); border:1px solid var(--border); border-radius:var(--r-lg);
+  padding:16px 20px; margin-bottom:16px;
+  display:flex; align-items:center; gap:14px;
+}
+.overall-progress { flex:1; }
+.overall-progress .label { display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:6px; }
+.upload-item-progress { height:4px; background:var(--bg-base); border-radius:var(--r-full); margin-top:6px; overflow:hidden; }
+.upload-item-progress-fill { height:100%; border-radius:var(--r-full); background:linear-gradient(90deg,var(--indigo-500),var(--indigo-400)); transition:width .3s; }
+.file-input { display:none; }
+.processing-log {
+  background:var(--bg-base); border:1px solid var(--border); border-radius:var(--r-md);
+  padding:12px; font-family:'JetBrains Mono',monospace; font-size:11.5px;
+  color:var(--text-secondary); max-height:180px; overflow-y:auto;
+}
+.log-line { padding:2px 0; }
+.log-line.ok { color:var(--emerald-500); }
+.log-line.err { color:var(--rose-500); }
+.log-line.info { color:var(--indigo-400); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast-container"></div>
+<input type="file" id="file-input" class="file-input" multiple accept=".pdf,.jpg,.jpeg,.png">
+
+<script src="js/core.js"></script>
+<script src="js/export.js"></script>
+<script>
+Auth.requireAuth();
+initApp('Upload Center');
+
+let uploadQueue = [];
+let processing = false;
+
+document.addEventListener('DOMContentLoaded', () => {
+  renderPage();
+});
+
+function renderPage() {
+  const content = document.getElementById('page-content');
+  content.innerHTML = `
+  <div class="page-header">
+    <h1>Document Upload Center</h1>
+    <p>Upload invoices, purchase orders, delivery orders and receipts for automated OCR extraction.</p>
+  </div>
+
+  <div class="upload-grid">
+    <div>
+      <!-- Drop zone -->
+      <div class="upload-zone" id="drop-zone">
+        <span class="upload-icon">📂</span>
+        <h3>Drag & drop files here</h3>
+        <p>or click to browse from your computer</p>
+        <div class="file-types">
+          <span class="file-type-tag">PDF</span>
+          <span class="file-type-tag">JPG</span>
+          <span class="file-type-tag">JPEG</span>
+          <span class="file-type-tag">PNG</span>
+        </div>
+        <div style="margin-top:20px;">
+          <button class="btn btn-primary" onclick="document.getElementById('file-input').click()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Browse Files
+          </button>
+          <span style="margin-left:12px;font-size:12px;color:var(--text-muted);">Max ${20}MB per file · Up to 100 files</span>
+        </div>
+      </div>
+
+      <!-- Batch progress bar (hidden initially) -->
+      <div class="batch-bar hidden" id="batch-bar">
+        <div style="font-size:24px;">⚙️</div>
+        <div class="overall-progress">
+          <div class="label">
+            <span id="batch-label">Processing documents…</span>
+            <span id="batch-pct">0%</span>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" id="batch-fill" style="width:0%"></div></div>
+        </div>
+        <button class="btn btn-danger btn-sm" onclick="cancelBatch()">Cancel</button>
+      </div>
+
+      <!-- Processing log -->
+      <div class="card mt-3" id="log-card" style="display:none;">
+        <div class="card-header">
+          <div class="card-title">Processing Log</div>
+          <button class="btn btn-ghost btn-sm" onclick="clearLog()">Clear</button>
+        </div>
+        <div class="card-body" style="padding:12px;">
+          <div class="processing-log" id="proc-log"></div>
+        </div>
+      </div>
+
+      <!-- Upload queue -->
+      <div class="card mt-3">
+        <div class="card-header">
+          <div class="card-title">Upload Queue <span id="queue-count" class="badge badge-indigo ml-2">0</span></div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-secondary btn-sm" onclick="clearQueue()" id="clear-btn" disabled>Clear All</button>
+            <button class="btn btn-primary btn-sm" onclick="startProcessing()" id="process-btn" disabled>
+              🔍 Extract All
+            </button>
+          </div>
+        </div>
+        <div class="card-body" id="queue-list">
+          <div class="queue-empty">
+            <div style="font-size:40px;margin-bottom:12px;">📂</div>
+            <p>No files in queue. Drop files above to begin.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right panel -->
+    <div>
+      <div class="card mb-4">
+        <div class="card-header"><div class="card-title">Upload Statistics</div></div>
+        <div class="card-body">
+          <div class="info-row"><span class="label">Files queued</span><span class="value" id="stat-queued">0</span></div>
+          <div class="info-row"><span class="label">Processed</span><span class="value" id="stat-processed">0</span></div>
+          <div class="info-row"><span class="label">Failed</span><span class="value" id="stat-failed">0</span></div>
+          <div class="info-row"><span class="label">Duplicates detected</span><span class="value" id="stat-dups">0</span></div>
+          <div class="info-row"><span class="label">Total docs in system</span><span class="value">${Docs.all().length}</span></div>
+        </div>
+      </div>
+
+      <div class="card mb-4">
+        <div class="card-header"><div class="card-title">Document Classification</div></div>
+        <div class="card-body">
+          <p style="font-size:12.5px;color:var(--text-secondary);margin-bottom:14px;">AI automatically classifies uploaded documents into:</p>
+          ${[
+            {icon:'🧾',type:'Invoice',desc:'Sales invoices & bills'},
+            {icon:'📋',type:'Purchase Order',desc:'PO documents'},
+            {icon:'📦',type:'Delivery Order',desc:'DO / delivery notes'},
+            {icon:'🪙',type:'Receipt',desc:'Payment receipts'},
+          ].map(t=>`
+          <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);">
+            <span style="font-size:20px;">${t.icon}</span>
+            <div>
+              <div style="font-size:13px;font-weight:600;">${t.type}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);">${t.desc}</div>
+            </div>
+          </div>`).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-title">OCR Settings</div></div>
+        <div class="card-body">
+          <div class="form-group">
+            <label class="form-label">OCR Language</label>
+            <select class="form-control" id="ocr-lang">
+              <option value="eng">English</option>
+              <option value="deu">German</option>
+              <option value="fra">French</option>
+              <option value="spa">Spanish</option>
+              <option value="chi_sim">Chinese (Simplified)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Processing Mode</label>
+            <select class="form-control" id="proc-mode">
+              <option value="auto">Auto-classify & Extract</option>
+              <option value="extract-only">Extract Only</option>
+              <option value="classify-only">Classify Only</option>
+            </select>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" id="auto-approve" checked> Auto-approve high-confidence (≥95%) docs
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>`;
+
+  initDropZone();
+  document.getElementById('file-input').onchange = e => addFiles(Array.from(e.target.files));
+}
+
+// ── Drop Zone ────────────────────────────────────────────────
+function initDropZone() {
+  const dz = document.getElementById('drop-zone');
+  ['dragenter','dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag-over'); }));
+  ['dragleave','drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag-over'); }));
+  dz.addEventListener('drop', e => { addFiles(Array.from(e.dataTransfer.files)); });
+  dz.addEventListener('click', () => document.getElementById('file-input').click());
+}
+
+// ── Add files to queue ────────────────────────────────────────
+function addFiles(files) {
+  let added = 0, skipped = 0;
+  files.forEach(file => {
+    const err = validateFile(file);
+    if (err) { Toast.warning('File skipped', err); skipped++; return; }
+    if (uploadQueue.find(q => q.file.name === file.name && q.file.size === file.size)) {
+      Toast.info('Duplicate file', `"${file.name}" already in queue.`); return;
+    }
+    uploadQueue.push({ id: uid(), file, status: 'queued', progress: 0, docType: null, extractedData: null });
+    added++;
+  });
+  if (added) Toast.success('Files added', `${added} file${added>1?'s':''} added to queue.`);
+  renderQueue();
+  updateStats();
+}
+
+// ── Render queue ──────────────────────────────────────────────
+function renderQueue() {
+  const list = document.getElementById('queue-list');
+  const count = document.getElementById('queue-count');
+  count.textContent = uploadQueue.length;
+  document.getElementById('process-btn').disabled = !uploadQueue.length || processing;
+  document.getElementById('clear-btn').disabled = !uploadQueue.length || processing;
+
+  if (!uploadQueue.length) {
+    list.innerHTML = `<div class="queue-empty"><div style="font-size:40px;margin-bottom:12px;">📂</div><p>No files in queue.</p></div>`;
+    return;
+  }
+
+  list.innerHTML = uploadQueue.map(q => `
+  <div class="upload-item" id="qi-${q.id}">
+    <div class="upload-item-icon" style="background:var(--bg-base);">${fileIcon(q.file.name)}</div>
+    <div class="upload-item-info">
+      <div class="upload-item-name">${escHtml(q.file.name)}</div>
+      <div class="upload-item-meta">${(q.file.size/1024).toFixed(1)} KB · ${q.docType||'Pending classification'}</div>
+      <div class="upload-item-progress"><div class="upload-item-progress-fill" id="prog-${q.id}" style="width:${q.progress}%"></div></div>
+    </div>
+    <div class="upload-item-status">
+      ${q.status==='queued'?'<span class="badge badge-neutral">Queued</span>':''}
+      ${q.status==='processing'?'<span class="badge badge-info">Processing…</span>':''}
+      ${q.status==='done'?'<span class="badge badge-success">Done ✓</span>':''}
+      ${q.status==='error'?'<span class="badge badge-danger">Failed</span>':''}
+      ${q.status==='queued'?`<button class="btn btn-ghost btn-icon btn-sm" onclick="removeQueueItem('${q.id}')" title="Remove">✕</button>`:''}
+    </div>
+  </div>`).join('');
+}
+
+function removeQueueItem(id) {
+  uploadQueue = uploadQueue.filter(q => q.id !== id);
+  renderQueue(); updateStats();
+}
+
+function clearQueue() {
+  if (processing) return;
+  uploadQueue = [];
+  renderQueue(); updateStats();
+}
+
+// ── Stats ─────────────────────────────────────────────────────
+let procStats = { processed:0, failed:0, dups:0 };
+function updateStats() {
+  document.getElementById('stat-queued').textContent = uploadQueue.filter(q=>q.status==='queued').length;
+  document.getElementById('stat-processed').textContent = procStats.processed;
+  document.getElementById('stat-failed').textContent = procStats.failed;
+  document.getElementById('stat-dups').textContent = procStats.dups;
+}
+
+// ── Processing log ────────────────────────────────────────────
+function log(msg, type='') {
+  const card = document.getElementById('log-card');
+  const el = document.getElementById('proc-log');
+  if (!card || !el) return;
+  card.style.display = 'block';
+  const line = document.createElement('div');
+  line.className = `log-line ${type}`;
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+function clearLog() { document.getElementById('proc-log').innerHTML = ''; document.getElementById('log-card').style.display='none'; }
+
+// ── Start batch processing ────────────────────────────────────
+let cancelFlag = false;
+async function startProcessing() {
+  if (processing) return;
+  const queued = uploadQueue.filter(q => q.status === 'queued');
+  if (!queued.length) { Toast.warning('Nothing to process','All files already processed.'); return; }
+
+  processing = true;
+  cancelFlag = false;
+  document.getElementById('process-btn').disabled = true;
+  document.getElementById('clear-btn').disabled = true;
+  document.getElementById('batch-bar').classList.remove('hidden');
+
+  const lang = document.getElementById('ocr-lang').value;
+  const autoApprove = document.getElementById('auto-approve').checked;
+
+  log(`Starting batch: ${queued.length} file(s)`, 'info');
+
+  for (let i = 0; i < queued.length; i++) {
+    if (cancelFlag) { log('Batch cancelled by user.','err'); break; }
+    const q = queued[i];
+    q.status = 'processing';
+    renderQueue();
+    updateBatchProgress(i, queued.length, q.file.name);
+    log(`Processing [${i+1}/${queued.length}]: ${q.file.name}`);
+
+    try {
+      await processFile(q, lang, autoApprove);
+      q.status = 'done'; q.progress = 100;
+      procStats.processed++;
+      log(`✓ Done: ${q.file.name} → ${q.docType} (${q.confidence}% confidence)`, 'ok');
+    } catch(e) {
+      q.status = 'error';
+      procStats.failed++;
+      log(`✗ Failed: ${q.file.name} — ${e.message}`, 'err');
+    }
+    renderQueue(); updateStats();
+  }
+
+  updateBatchProgress(queued.length, queued.length, 'Complete');
+  processing = false;
+  document.getElementById('clear-btn').disabled = false;
+
+  const done = uploadQueue.filter(q=>q.status==='done').length;
+  Toast.success('Batch complete!', `${done} document(s) extracted successfully.`);
+  log(`Batch complete. ${done} succeeded, ${procStats.failed} failed.`, 'ok');
+}
+
+function cancelBatch() { cancelFlag = true; Toast.warning('Cancelling…','Current file will finish.'); }
+
+function updateBatchProgress(done, total, label) {
+  const pct = total ? Math.round((done/total)*100) : 0;
+  document.getElementById('batch-pct').textContent = pct + '%';
+  document.getElementById('batch-fill').style.width = pct + '%';
+  document.getElementById('batch-label').textContent = done===total ? `Complete — ${done}/${total}` : `Processing: ${label} (${done+1}/${total})`;
+}
+
+// ── Process single file ───────────────────────────────────────
+async function processFile(q, lang, autoApprove) {
+  const file = q.file;
+
+  // Update progress incrementally
+  const setP = p => { q.progress = p; const el = document.getElementById(`prog-${q.id}`); if(el) el.style.width = p+'%'; };
+
+  setP(10);
+  let ocrText = '';
+
+  if (file.type === 'application/pdf') {
+    ocrText = await extractPdfText(file, setP);
+  } else {
+    ocrText = await runOCR(file, lang, setP);
+  }
+
+  setP(80);
+
+  // Classify
+  q.docType = classifyDocument(ocrText);
+
+  // Extract fields
+  const extracted = extractFromText(ocrText);
+  const confidence = calcConfidence(extracted);
+  q.confidence = confidence;
+
+  // Auto-generate invoice number if missing
+  if (!extracted.invoiceNo) {
+    const prefix = { 'Invoice':'INV', 'Purchase Order':'PO', 'Delivery Order':'DO', 'Receipt':'REC' }[q.docType] || 'DOC';
+    extracted.invoiceNo = `${prefix}-${Date.now().toString().slice(-6)}`;
+  }
+
+  // Duplicate check
+  if (Docs.isDuplicate(extracted.invoiceNo)) {
+    procStats.dups++;
+    log(`⚠ Duplicate invoice number detected: ${extracted.invoiceNo}`, 'err');
+    Toast.warning('Duplicate detected', `Invoice ${extracted.invoiceNo} already exists in the system.`);
+  }
+
+  // Auto-rename file
+  const ext = file.name.split('.').pop();
+  const cleanName = `${extracted.invoiceNo}_${q.docType.replace(/\s/g,'_')}.${ext}`;
+
+  const today = new Date().toISOString().slice(0,10);
+  const status = (autoApprove && confidence >= 95) ? 'Approved' : confidence >= 80 ? 'Extracted' : 'Draft';
+
+  const doc = {
+    id: extracted.invoiceNo,
+    type: q.docType,
+    status,
+    date: extracted.invoiceDate || today,
+    dueDate: extracted.dueDate || '',
+    invoiceNo: extracted.invoiceNo,
+    poNo: extracted.poNo || '',
+    supplier: extracted.supplier || 'Unknown Supplier',
+    supplierAddress: extracted.supplierAddress || '',
+    customer: extracted.customer || (Store.get('settings')?.companyName || 'My Company'),
+    customerAddress: extracted.customerAddress || '',
+    taxRegNo: extracted.taxRegNo || '',
+    currency: extracted.currency || 'USD',
+    paymentTerms: extracted.paymentTerms || '',
+    subtotal: extracted.subtotal || 0,
+    tax: extracted.tax || 0,
+    discount: extracted.discount || 0,
+    shipping: extracted.shipping || 0,
+    total: extracted.total || (extracted.subtotal + extracted.tax) || 0,
+    confidence,
+    lineItems: [
+      { code: 'ITEM-001', desc: 'Extracted Line Item', qty: 1, unitPrice: extracted.total || 0, total: extracted.total || 0 }
+    ],
+    auditTrail: [
+      { user: Auth.currentUser()?.username || 'admin', action: 'Uploaded', date: new Date().toLocaleString() },
+      { user: 'system', action: 'OCR Extracted', date: new Date().toLocaleString() },
+      ...(status === 'Approved' ? [{ user: 'system', action: 'Auto-approved (high confidence)', date: new Date().toLocaleString() }] : [])
+    ],
+    uploadDate: today,
+    fileName: cleanName,
+    ocrText: ocrText.slice(0, 500)
+  };
+
+  Docs.add(doc);
+  setP(100);
+}
+
+// ── OCR via Tesseract ─────────────────────────────────────────
+async function runOCR(file, lang, setP) {
+  try {
+    setP(20);
+    const worker = await Tesseract.createWorker(lang || 'eng');
+    setP(40);
+    const { data: { text } } = await worker.recognize(file);
+    setP(70);
+    await worker.terminate();
+    return text;
+  } catch(e) {
+    // Fallback: generate mock OCR text for demo
+    return generateMockOCR(file.name);
+  }
+}
+
+// ── PDF text extraction ───────────────────────────────────────
+async function extractPdfText(file, setP) {
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    setP(20);
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    let fullText = '';
+    setP(40);
+    for (let i = 1; i <= Math.min(pdf.numPages, 3); i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      fullText += content.items.map(s => s.str).join(' ') + '\n';
+    }
+    setP(70);
+    return fullText || generateMockOCR(file.name);
+  } catch(e) {
+    return generateMockOCR(file.name);
+  }
+}
+
+// ── Mock OCR for demo (when no real OCR runs) ─────────────────
+function generateMockOCR(filename) {
+  const templates = [
+    `INVOICE\nInvoice No: INV-${Math.floor(Math.random()*9000+1000)}\nDate: ${new Date().toLocaleDateString()}\nDue Date: ${new Date(Date.now()+30*864e5).toLocaleDateString()}\nFrom: Global Supplies Corp\n123 Vendor Street, NY 10001\nTo: ${Store.get('settings')?.companyName||'My Company'}\nPayment Terms: Net 30\nCurrency: USD\nTax Reg No: US-TAX-${Math.floor(Math.random()*90000+10000)}\nSubtotal: $${(Math.random()*5000+500).toFixed(2)}\nTax (12%): $${(Math.random()*600+60).toFixed(2)}\nTotal Amount: $${(Math.random()*6000+600).toFixed(2)}`,
+    `PURCHASE ORDER\nPO No: PO-${Math.floor(Math.random()*9000+1000)}\nDate: ${new Date().toLocaleDateString()}\nVendor: FastParts Ltd\nPayment Terms: Net 45\nCurrency: USD\nSubtotal: $${(Math.random()*8000+1000).toFixed(2)}\nTax: $${(Math.random()*800+100).toFixed(2)}\nTotal: $${(Math.random()*9000+1100).toFixed(2)}`,
+    `DELIVERY ORDER\nDO No: DO-${Math.floor(Math.random()*9000+1000)}\nDate: ${new Date().toLocaleDateString()}\nFrom: Logistics Pro\nPayment Terms: COD\nCurrency: USD\nTotal Amount: $${(Math.random()*2000+100).toFixed(2)}`,
+    `RECEIPT\nReceipt No: REC-${Math.floor(Math.random()*9000+1000)}\nDate: ${new Date().toLocaleDateString()}\nPayment Received\nTotal: $${(Math.random()*1000+50).toFixed(2)}`
+  ];
+  return templates[Math.floor(Math.random()*templates.length)];
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Invoice Extractor Pro — Sign In</title>
+<link rel="stylesheet" href="css/main.css">
+<style>
+.feature-list { list-style:none; margin-top:32px; }
+.feature-list li {
+  display:flex; align-items:center; gap:12px;
+  padding:10px 0; border-bottom:1px solid rgba(255,255,255,.06);
+  color:var(--slate-300); font-size:14px;
+}
+.feature-list li span.fi { font-size:20px; width:28px; }
+.hero-stat { text-align:center; }
+.hero-stat .num { font-size:32px; font-weight:800; color:#fff; letter-spacing:-1px; }
+.hero-stat .lbl { font-size:12px; color:var(--slate-400); margin-top:2px; }
+.stats-row { display:flex; gap:40px; margin-top:36px; justify-content:center; }
+.divider-text {
+  display:flex; align-items:center; gap:10px;
+  color:var(--text-muted); font-size:12px; margin:18px 0;
+}
+.divider-text::before, .divider-text::after {
+  content:''; flex:1; height:1px; background:var(--border);
+}
+.demo-hint {
+  background:var(--indigo-100); border:1px solid var(--indigo-400);
+  border-radius:var(--r-md); padding:10px 14px;
+  font-size:12.5px; color:var(--indigo-600); margin-bottom:20px;
+}
+[data-theme="dark"] .demo-hint { background:rgba(99,102,241,.1); color:var(--indigo-400); border-color:rgba(99,102,241,.3); }
+.password-wrap { position:relative; }
+.password-wrap input { padding-right:42px; }
+.pwd-toggle { position:absolute; right:12px; top:50%; transform:translateY(-50%); background:none; border:none; cursor:pointer; color:var(--text-muted); font-size:16px; }
+</style>
+</head>
+<body>
+<div id="toast-container"></div>
+
+<div class="login-page">
+  <!-- Left panel -->
+  <div class="login-left">
+    <div style="position:relative;z-index:1;width:100%;max-width:420px;">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:48px;">
+        <div style="width:48px;height:48px;background:var(--indigo-500);border-radius:var(--r-md);display:flex;align-items:center;justify-content:center;font-size:24px;box-shadow:0 4px 16px rgba(99,102,241,.5);">📄</div>
+        <div>
+          <div style="font-size:20px;font-weight:800;color:#fff;letter-spacing:-.5px;">Smart Invoice</div>
+          <div style="font-size:12px;font-weight:600;color:var(--indigo-400);letter-spacing:1px;text-transform:uppercase;">Extractor Pro</div>
+        </div>
+      </div>
+      <h1 style="font-size:32px;font-weight:800;color:#fff;letter-spacing:-1px;line-height:1.2;">
+        Intelligent Document<br>Processing Platform
+      </h1>
+      <p style="color:var(--slate-400);margin-top:16px;font-size:15px;line-height:1.7;">
+        Extract, validate and export structured data from invoices, purchase orders, delivery orders and receipts — powered by OCR & AI.
+      </p>
+      <ul class="feature-list">
+        <li><span class="fi">🔍</span>AI-powered OCR extraction with confidence scoring</li>
+        <li><span class="fi">📊</span>Automated field mapping & validation</li>
+        <li><span class="fi">✅</span>Multi-stage approval workflow</li>
+        <li><span class="fi">📤</span>Export to Excel, PDF, Word & CSV</li>
+        <li><span class="fi">📈</span>Advanced analytics & reporting</li>
+      </ul>
+      <div class="stats-row">
+        <div class="hero-stat"><div class="num">10K+</div><div class="lbl">Documents</div></div>
+        <div class="hero-stat"><div class="num">99.2%</div><div class="lbl">Accuracy</div></div>
+        <div class="hero-stat"><div class="num">80%</div><div class="lbl">Time Saved</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right panel -->
+  <div class="login-right">
+    <div class="login-form-wrap">
+      <div class="login-logo-area">
+        <div class="logo-icon">📄</div>
+        <div class="logo-text">Smart Invoice <span>Pro</span></div>
+      </div>
+      <h2 style="font-size:22px;font-weight:800;letter-spacing:-.5px;margin-bottom:4px;">Welcome back</h2>
+      <p class="login-tagline">Sign in to access your document workspace</p>
+
+      <div class="demo-hint">
+        🔑 <strong>Demo credentials:</strong> Username: <code>admin</code> · Password: <code>admin</code>
+      </div>
+
+      <form id="login-form" onsubmit="return false;">
+        <div class="form-group">
+          <label class="form-label" for="username">Username</label>
+          <input class="form-control" id="username" type="text" placeholder="Enter your username" autocomplete="username">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="password">Password</label>
+          <div class="password-wrap">
+            <input class="form-control" id="password" type="password" placeholder="Enter your password" autocomplete="current-password">
+            <button type="button" class="pwd-toggle" onclick="togglePassword()">👁️</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" id="remember-me">
+            <span>Remember me</span>
+          </label>
+          <a href="#" style="font-size:13px;" onclick="showForgot(event)">Forgot password?</a>
+        </div>
+        <button class="btn btn-primary w-full btn-lg" onclick="doLogin()" id="login-btn">
+          Sign In
+        </button>
+      </form>
+
+      <div class="divider-text">or continue with</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <button class="btn btn-secondary" onclick="quickLogin('admin')">👤 Admin Demo</button>
+        <button class="btn btn-secondary" onclick="quickLogin('reviewer')">👤 Reviewer Demo</button>
+      </div>
+
+      <p style="text-align:center;font-size:12px;color:var(--text-muted);margin-top:28px;">
+        Smart Invoice Extractor Pro v2.0 · © 2024 All rights reserved
+      </p>
+    </div>
+  </div>
+</div>
+
+<!-- Forgot password modal -->
+<div class="modal-overlay" id="forgot-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Reset Password</h3>
+      <button class="btn btn-ghost btn-icon btn-sm" onclick="Modal.close('forgot-modal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:14px;color:var(--text-secondary);margin-bottom:18px;">Enter your email address and we'll send you instructions to reset your password.</p>
+      <div class="form-group">
+        <label class="form-label">Email Address</label>
+        <input class="form-control" type="email" placeholder="you@company.com" id="forgot-email">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="Modal.close('forgot-modal')">Cancel</button>
+      <button class="btn btn-primary" onclick="sendReset()">Send Reset Link</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/core.js"></script>
+<script>
+  seedData();
+  Theme.init();
+  Toast.init();
+
+  // Redirect if already logged in
+  if (Auth.isLoggedIn()) window.location.href = 'dashboard.html';
+
+  function togglePassword() {
+    const inp = document.getElementById('password');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  }
+
+  function doLogin() {
+    const u = document.getElementById('username').value.trim();
+    const p = document.getElementById('password').value;
+    const r = document.getElementById('remember-me').checked;
+
+    if (!u) { Toast.error('Username required','Please enter your username.'); return; }
+    if (!p) { Toast.error('Password required','Please enter your password.'); return; }
+
+    const btn = document.getElementById('login-btn');
+    btn.textContent = 'Signing in...'; btn.disabled = true;
+    setTimeout(() => {
+      if (Auth.login(u, p, r)) {
+        Toast.success('Welcome!', `Signed in as ${u}`);
+        setTimeout(() => window.location.href = 'dashboard.html', 600);
+      } else {
+        Toast.error('Sign in failed','Invalid credentials.');
+        btn.textContent = 'Sign In'; btn.disabled = false;
+      }
+    }, 700);
+  }
+
+  function quickLogin(role) {
+    document.getElementById('username').value = role;
+    document.getElementById('password').value = 'admin';
+    doLogin();
+  }
+
+  function showForgot(e) { e.preventDefault(); Modal.open('forgot-modal'); }
+
+  function sendReset() {
+    const email = document.getElementById('forgot-email').value;
+    if (!email) { Toast.error('Email required'); return; }
+    Modal.close('forgot-modal');
+    Toast.success('Email sent!', `Password reset instructions sent to ${email}`);
+  }
+
+  // Enter key
+  document.addEventListener('keydown', e => { if (e.key==='Enter') doLogin(); });
+</script>
+</body>
+</html>

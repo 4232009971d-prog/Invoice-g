@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Extraction Review — Smart Invoice Extractor Pro</title>
+<link rel="stylesheet" href="css/main.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://unpkg.com/docx@8.5.0/build/index.js"></script>
+<style>
+.extraction-layout { display:grid; grid-template-columns:1fr 1fr; gap:0; height:calc(100vh - 130px); border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden; background:var(--bg-surface); }
+@media(max-width:1024px){.extraction-layout{grid-template-columns:1fr;height:auto;}}
+.preview-panel { border-right:1px solid var(--border); display:flex; flex-direction:column; background:#475569; }
+.preview-panel-header { background:var(--bg-surface); padding:12px 16px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:10px; flex-shrink:0; }
+.preview-canvas-area { flex:1; overflow:auto; display:flex; align-items:flex-start; justify-content:center; padding:20px; position:relative; }
+.preview-canvas-area canvas { max-width:100%; border-radius:4px; box-shadow:0 4px 24px rgba(0,0,0,.4); }
+.doc-placeholder { display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; color:rgba(255,255,255,.5); text-align:center; }
+.form-panel { display:flex; flex-direction:column; overflow:hidden; }
+.form-panel-header { padding:12px 16px; border-bottom:1px solid var(--border); display:flex; align-items:center; justify-content:space-between; flex-shrink:0; }
+.form-panel-body { flex:1; overflow-y:auto; padding:16px; }
+.doc-selector { background:var(--bg-base); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px; margin-bottom:20px; }
+.doc-selector select { width:100%; }
+.section-divider { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.7px; color:var(--text-muted); padding:10px 0 6px; border-top:1px solid var(--border); margin-top:6px; }
+.field-row-group { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.workflow-bar { display:flex; align-items:center; gap:8px; padding:12px 16px; background:var(--bg-base); border-top:1px solid var(--border); flex-shrink:0; flex-wrap:wrap; }
+.li-table { width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px; }
+.li-table th { padding:7px 8px; text-align:left; background:var(--bg-base); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--text-muted); }
+.li-table td { padding:6px 8px; border-top:1px solid var(--border); }
+.li-table input { width:100%; border:1px solid transparent; background:transparent; padding:3px 4px; font-size:12.5px; color:var(--text-primary); border-radius:3px; }
+.li-table input:focus { border-color:var(--indigo-500); background:var(--bg-surface); outline:none; }
+.li-table tr:hover { background:var(--bg-base); }
+.status-flow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.status-btn { padding:5px 12px; border-radius:var(--r-full); font-size:12px; font-weight:600; border:1.5px solid var(--border); background:var(--bg-surface); color:var(--text-secondary); cursor:pointer; transition:all var(--dur-fast); }
+.status-btn.active { border-color:var(--indigo-500); background:var(--indigo-100); color:var(--indigo-600); }
+[data-theme="dark"] .status-btn.active { background:rgba(99,102,241,.15); color:var(--indigo-400); }
+.audit-item { display:flex; gap:10px; padding:6px 0; font-size:12px; border-bottom:1px solid var(--border); }
+.audit-item:last-child { border:none; }
+.audit-dot { width:8px; height:8px; border-radius:50%; background:var(--indigo-500); flex-shrink:0; margin-top:4px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast-container"></div>
+
+<script src="js/core.js"></script>
+<script src="js/export.js"></script>
+<script>
+Auth.requireAuth();
+initApp('Extraction Review');
+
+let currentDoc = null;
+let isDirty = false;
+
+document.addEventListener('DOMContentLoaded', () => {
+  const docs = Docs.all();
+  const urlId = new URLSearchParams(location.search).get('id');
+  currentDoc = urlId ? Docs.get(urlId) : (docs[0] || null);
+  renderPage();
+});
+
+function renderPage() {
+  const content = document.getElementById('page-content');
+  const docs = Docs.all();
+  content.innerHTML = `
+  <div class="page-header" style="margin-bottom:16px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <div>
+        <h1>Extraction Review</h1>
+        <p>Review, edit and approve extracted document data.</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-secondary" onclick="prevDoc()">← Prev</button>
+        <button class="btn btn-secondary" onclick="nextDoc()">Next →</button>
+        <button class="btn btn-primary" onclick="saveDoc()">💾 Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  ${docs.length === 0 ? `<div class="card"><div class="card-body" style="text-align:center;padding:60px;">
+    <div style="font-size:48px;margin-bottom:16px;">📭</div>
+    <h3>No documents yet</h3>
+    <p style="color:var(--text-secondary);margin:10px 0 20px;">Upload some documents first to begin extraction.</p>
+    <a href="upload.html" class="btn btn-primary">Go to Upload Center</a>
+  </div></div>` : `
+  <!-- Doc selector -->
+  <div class="doc-selector card mb-4">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <label class="form-label" style="margin:0;white-space:nowrap;">Select Document:</label>
+      <select class="form-control" style="flex:1;min-width:200px;" onchange="switchDoc(this.value)" id="doc-select">
+        ${docs.map(d=>`<option value="${escHtml(d.id)}" ${d.id===currentDoc?.id?'selected':''}>${escHtml(d.invoiceNo)} — ${escHtml(d.type)} — ${escHtml(d.supplier)}</option>`).join('')}
+      </select>
+      ${currentDoc ? `<div style="display:flex;gap:8px;align-items:center;">
+        ${statusBadge(currentDoc.status)}
+        ${confidenceBadge(currentDoc.confidence||0)}
+      </div>` : ''}
+    </div>
+  </div>
+
+  ${currentDoc ? renderExtraction() : '<div class="card"><div class="card-body">Select a document above.</div></div>'}
+  `}`;
+}
+
+function renderExtraction() {
+  const d = currentDoc;
+  return `
+  <div class="extraction-layout">
+    <!-- Left: Document preview -->
+    <div class="preview-panel">
+      <div class="preview-panel-header">
+        <span style="font-size:13px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.5px;">📄 Document Preview</span>
+        <span style="font-size:12px;color:var(--text-muted);">${escHtml(d.fileName||d.invoiceNo)}</span>
+        <div style="margin-left:auto;display:flex;gap:6px;">
+          <button class="btn btn-ghost btn-sm" onclick="Toast.info('PDF viewer','Upload a real PDF to see preview.')">🔍 Zoom</button>
+        </div>
+      </div>
+      <div class="preview-canvas-area" id="preview-area">
+        ${renderDocPlaceholder(d)}
+      </div>
+    </div>
+
+    <!-- Right: Extraction form -->
+    <div class="form-panel">
+      <div class="form-panel-header">
+        <span style="font-size:13px;font-weight:700;">Extracted Fields</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${confidenceBadge(d.confidence||0)}
+          <span style="font-size:12px;color:var(--text-muted);">AI Confidence</span>
+        </div>
+      </div>
+
+      <div class="form-panel-body" id="extraction-form">
+        ${renderDupWarning(d)}
+
+        <!-- Workflow -->
+        <div class="mb-4">
+          <div class="section-divider">Approval Status</div>
+          <div class="status-flow" id="status-flow">
+            ${['Draft','Extracted','Under Review','Approved','Rejected'].map(s=>`
+            <button class="status-btn ${d.status===s?'active':''}" onclick="setStatus('${s}')">${s}</button>`).join('')}
+          </div>
+        </div>
+
+        <!-- Core fields -->
+        <div class="section-divider">Document Information</div>
+        <div class="field-row-group">
+          ${field('Type','type',d.type,'select',['Invoice','Purchase Order','Delivery Order','Receipt'])}
+          ${field('Document No','invoiceNo',d.invoiceNo)}
+        </div>
+        <div class="field-row-group">
+          ${field('Invoice Date','date',d.date,'date')}
+          ${field('Due Date','dueDate',d.dueDate,'date')}
+        </div>
+        <div class="field-row-group">
+          ${field('PO Number','poNo',d.poNo||'')}
+          ${field('Currency','currency',d.currency||'USD','select',['USD','EUR','GBP','MYR','SGD','AUD','JPY','CAD'])}
+        </div>
+        ${field('Payment Terms','paymentTerms',d.paymentTerms||'')}
+        ${field('Tax Registration No.','taxRegNo',d.taxRegNo||'')}
+
+        <div class="section-divider">Supplier</div>
+        ${field('Supplier Name','supplier',d.supplier)}
+        ${field('Supplier Address','supplierAddress',d.supplierAddress||'','textarea')}
+
+        <div class="section-divider">Customer</div>
+        ${field('Customer Name','customer',d.customer)}
+        ${field('Customer Address','customerAddress',d.customerAddress||'','textarea')}
+
+        <div class="section-divider">Financial Summary</div>
+        <div class="field-row-group">
+          ${field('Subtotal','subtotal',d.subtotal||0,'number')}
+          ${field('Tax Amount','tax',d.tax||0,'number')}
+        </div>
+        <div class="field-row-group">
+          ${field('Discount','discount',d.discount||0,'number')}
+          ${field('Shipping Charges','shipping',d.shipping||0,'number')}
+        </div>
+        ${field('Total Amount','total',d.total||0,'number')}
+
+        <!-- Line items -->
+        <div class="section-divider">Line Items</div>
+        <div id="line-items-container">${renderLineItems(d.lineItems||[])}</div>
+        <button class="btn btn-secondary btn-sm add-line-btn" onclick="addLineItem()">+ Add Line Item</button>
+
+        <!-- Audit trail -->
+        <div class="section-divider">Audit Trail</div>
+        <div id="audit-trail">
+          ${(d.auditTrail||[]).map(a=>`
+          <div class="audit-item">
+            <div class="audit-dot"></div>
+            <div>
+              <div style="font-weight:600;">${escHtml(a.action)}</div>
+              <div style="color:var(--text-muted);">by ${escHtml(a.user)} · ${escHtml(a.date)}</div>
+            </div>
+          </div>`).join('')}
+        </div>
+      </div>
+
+      <!-- Action bar -->
+      <div class="workflow-bar">
+        <button class="btn btn-primary" onclick="saveDoc()">💾 Save</button>
+        <button class="btn btn-success" onclick="approveDoc()">✅ Approve</button>
+        <button class="btn btn-danger" onclick="rejectDoc()">❌ Reject</button>
+        <div style="margin-left:auto;display:flex;gap:6px;">
+          <button class="btn btn-secondary btn-sm" onclick="Exporter.pdf(currentDoc)">📄 PDF</button>
+          <button class="btn btn-secondary btn-sm" onclick="Exporter.word(currentDoc)">📝 Word</button>
+          <button class="btn btn-secondary btn-sm" onclick="Exporter.excel([currentDoc])">📊 Excel</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function field(label, key, value, type='text', options=null) {
+  const conf = currentDoc?.confidence || 0;
+  const cClass = conf>=95?'high':conf>=80?'mid':'low';
+  const isHigh = conf>=95, isMid = conf>=80;
+  const borderColor = isHigh?'var(--emerald-500)':isMid?'var(--amber-500)':'var(--rose-500)';
+
+  if (type==='select' && options) {
+    return `<div class="form-group" style="border-left:3px solid ${borderColor};padding-left:10px;border-radius:var(--r-sm);">
+      <label class="form-label">${escHtml(label)}</label>
+      <select class="form-control" data-key="${escHtml(key)}" onchange="updateField('${escHtml(key)}',this.value)">
+        ${options.map(o=>`<option value="${o}" ${value===o?'selected':''}>${o}</option>`).join('')}
+      </select>
+    </div>`;
+  }
+  if (type==='textarea') {
+    return `<div class="form-group" style="border-left:3px solid ${borderColor};padding-left:10px;border-radius:var(--r-sm);">
+      <label class="form-label">${escHtml(label)}</label>
+      <textarea class="form-control" rows="2" data-key="${escHtml(key)}" onchange="updateField('${escHtml(key)}',this.value)">${escHtml(String(value||''))}</textarea>
+    </div>`;
+  }
+  return `<div class="form-group" style="border-left:3px solid ${borderColor};padding-left:10px;border-radius:var(--r-sm);">
+    <label class="form-label">${escHtml(label)}</label>
+    <input type="${type}" class="form-control" value="${escHtml(String(value||''))}" data-key="${escHtml(key)}" onchange="updateField('${escHtml(key)}',this.value)" oninput="isDirty=true">
+  </div>`;
+}
+
+function renderLineItems(items) {
+  return `<table class="li-table">
+    <thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Total</th><th></th></tr></thead>
+    <tbody id="li-tbody">
+      ${items.map((li,i)=>`
+      <tr>
+        <td><input value="${escHtml(li.code||'')}" oninput="updateLI(${i},'code',this.value)"></td>
+        <td><input value="${escHtml(li.desc||'')}" oninput="updateLI(${i},'desc',this.value)"></td>
+        <td><input type="number" value="${li.qty||0}" style="width:55px;" oninput="updateLI(${i},'qty',+this.value)"></td>
+        <td><input type="number" value="${li.unitPrice||0}" oninput="updateLI(${i},'unitPrice',+this.value)"></td>
+        <td><input type="number" value="${li.total||0}" oninput="updateLI(${i},'total',+this.value)"></td>
+        <td><button class="btn btn-ghost btn-sm" onclick="removeLI(${i})" style="color:var(--rose-500);">✕</button></td>
+      </tr>`).join('')}
+    </tbody>
+  </table>`;
+}
+
+function renderDupWarning(d) {
+  const isDup = Docs.all().filter(x => x.invoiceNo===d.invoiceNo && x.id!==d.id).length > 0;
+  if (!isDup) return '';
+  return `<div class="dup-warning">
+    <span class="dup-warning-icon">⚠️</span>
+    <div><strong>Duplicate detected!</strong> Another document with invoice number <strong>${escHtml(d.invoiceNo)}</strong> already exists in the system. Please verify before approving.</div>
+  </div>`;
+}
+
+function renderDocPlaceholder(d) {
+  return `<div class="doc-placeholder">
+    <div style="font-size:64px;margin-bottom:16px;">${typeIcon(d.type)}</div>
+    <div style="font-size:16px;font-weight:700;color:#fff;margin-bottom:8px;">${escHtml(d.invoiceNo)}</div>
+    <div style="font-size:13px;margin-bottom:4px;">${escHtml(d.type)}</div>
+    <div style="font-size:12px;color:rgba(255,255,255,.4);">${escHtml(d.fileName||'Document Preview')}</div>
+    <div style="margin-top:20px;padding:12px 20px;background:rgba(0,0,0,.3);border-radius:var(--r-md);text-align:left;max-width:280px;">
+      <div style="font-size:11px;color:rgba(255,255,255,.5);margin-bottom:8px;font-weight:600;">EXTRACTED INFO</div>
+      ${[['Supplier',d.supplier],['Date',d.date],['Total',fmt(d.total)],['Status',d.status]].map(([l,v])=>`
+      <div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;border-bottom:1px solid rgba(255,255,255,.07);">
+        <span style="color:rgba(255,255,255,.4);">${l}</span>
+        <span style="color:#fff;font-weight:500;">${escHtml(String(v||'—'))}</span>
+      </div>`).join('')}
+    </div>
+    <div style="margin-top:16px;font-size:11.5px;color:rgba(255,255,255,.3);">
+      Upload a real file to see preview
+    </div>
+  </div>`;
+}
+
+// ── Actions ───────────────────────────────────────────────────
+function updateField(key, value) {
+  if (!currentDoc) return;
+  currentDoc[key] = value;
+  isDirty = true;
+}
+
+function updateLI(i, key, value) {
+  if (!currentDoc?.lineItems) return;
+  currentDoc.lineItems[i][key] = value;
+  isDirty = true;
+}
+
+function removeLI(i) {
+  currentDoc.lineItems.splice(i, 1);
+  document.getElementById('line-items-container').innerHTML = renderLineItems(currentDoc.lineItems);
+  isDirty = true;
+}
+
+function addLineItem() {
+  if (!currentDoc) return;
+  currentDoc.lineItems = currentDoc.lineItems || [];
+  currentDoc.lineItems.push({ code:'', desc:'', qty:1, unitPrice:0, total:0 });
+  document.getElementById('line-items-container').innerHTML = renderLineItems(currentDoc.lineItems);
+  isDirty = true;
+}
+
+function setStatus(status) {
+  if (!currentDoc) return;
+  currentDoc.status = status;
+  document.querySelectorAll('.status-btn').forEach(b => b.classList.toggle('active', b.textContent.trim()===status));
+  isDirty = true;
+}
+
+function saveDoc() {
+  if (!currentDoc) return;
+  // Read all form fields
+  document.querySelectorAll('[data-key]').forEach(el => {
+    currentDoc[el.dataset.key] = el.value;
+  });
+  addAudit('Edited');
+  Docs.update(currentDoc.id, currentDoc);
+  isDirty = false;
+  Toast.success('Saved!', `${currentDoc.invoiceNo} updated successfully.`);
+}
+
+function approveDoc() {
+  if (!currentDoc) return;
+  currentDoc.status = 'Approved';
+  addAudit('Approved');
+  Docs.update(currentDoc.id, currentDoc);
+  setStatus('Approved');
+  Toast.success('Approved!', `${currentDoc.invoiceNo} has been approved.`);
+}
+
+function rejectDoc() {
+  if (!currentDoc) return;
+  Modal.confirm('Reject Document', `Are you sure you want to reject "${currentDoc.invoiceNo}"?`, () => {
+    currentDoc.status = 'Rejected';
+    addAudit('Rejected');
+    Docs.update(currentDoc.id, currentDoc);
+    setStatus('Rejected');
+    Toast.warning('Rejected', `${currentDoc.invoiceNo} has been rejected.`);
+  }, true);
+}
+
+function addAudit(action) {
+  if (!currentDoc) return;
+  currentDoc.auditTrail = currentDoc.auditTrail || [];
+  currentDoc.auditTrail.push({ user: Auth.currentUser()?.username||'admin', action, date: new Date().toLocaleString() });
+}
+
+function switchDoc(id) {
+  if (isDirty) {
+    if (!confirm('You have unsaved changes. Switch anyway?')) { document.getElementById('doc-select').value = currentDoc?.id; return; }
+  }
+  currentDoc = Docs.get(id);
+  isDirty = false;
+  const form = document.getElementById('extraction-form');
+  if (form) form.innerHTML = '';
+  renderPage();
+}
+
+function prevDoc() {
+  const docs = Docs.all();
+  const i = docs.findIndex(d=>d.id===currentDoc?.id);
+  if (i > 0) switchDoc(docs[i-1].id);
+}
+function nextDoc() {
+  const docs = Docs.all();
+  const i = docs.findIndex(d=>d.id===currentDoc?.id);
+  if (i < docs.length-1) switchDoc(docs[i+1].id);
+}
+</script>
+</body>
+</html>

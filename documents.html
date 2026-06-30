@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Documents — Smart Invoice Extractor Pro</title>
+<link rel="stylesheet" href="css/main.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://unpkg.com/docx@8.5.0/build/index.js"></script>
+<style>
+.bulk-bar {
+  display:flex; align-items:center; gap:12px;
+  background:var(--indigo-100); border:1px solid var(--indigo-400);
+  border-radius:var(--r-md); padding:10px 16px; margin-bottom:14px;
+}
+[data-theme="dark"] .bulk-bar { background:rgba(99,102,241,.1); border-color:rgba(99,102,241,.3); }
+.bulk-bar .count { font-weight:700; font-size:13px; color:var(--indigo-600); }
+[data-theme="dark"] .bulk-bar .count { color:var(--indigo-400); }
+.row-link { cursor:pointer; }
+.amount-cell { font-weight:700; font-family:'JetBrains Mono',monospace; }
+.filter-chip-row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+.filter-chip {
+  padding:5px 12px; border-radius:var(--r-full); font-size:12px; font-weight:600;
+  border:1.5px solid var(--border); background:var(--bg-surface); cursor:pointer; color:var(--text-secondary);
+}
+.filter-chip.active { background:var(--indigo-500); color:#fff; border-color:var(--indigo-500); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast-container"></div>
+
+<script src="js/core.js"></script>
+<script src="js/export.js"></script>
+<script>
+Auth.requireAuth();
+initApp('Documents');
+
+let filterState = { search:'', type:'all', status:'all', supplier:'all', sortKey:'date', sortDir:'desc' };
+let page = 1;
+const PAGE_SIZE = 8;
+let selectedIds = new Set();
+
+document.addEventListener('DOMContentLoaded', renderPage);
+
+function getFiltered() {
+  let docs = Docs.all();
+  if (filterState.search) {
+    const s = filterState.search.toLowerCase();
+    docs = docs.filter(d => [d.invoiceNo,d.supplier,d.customer,d.poNo].join(' ').toLowerCase().includes(s));
+  }
+  if (filterState.type !== 'all') docs = docs.filter(d => d.type === filterState.type);
+  if (filterState.status !== 'all') docs = docs.filter(d => d.status === filterState.status);
+  if (filterState.supplier !== 'all') docs = docs.filter(d => d.supplier === filterState.supplier);
+
+  docs.sort((a,b) => {
+    let av = a[filterState.sortKey], bv = b[filterState.sortKey];
+    if (typeof av === 'string') { av = av.toLowerCase(); bv = (bv||'').toLowerCase(); }
+    if (av < bv) return filterState.sortDir==='asc' ? -1 : 1;
+    if (av > bv) return filterState.sortDir==='asc' ? 1 : -1;
+    return 0;
+  });
+  return docs;
+}
+
+function renderPage() {
+  const content = document.getElementById('page-content');
+  const allDocs = Docs.all();
+  const suppliers = [...new Set(allDocs.map(d=>d.supplier))];
+  const filtered = getFiltered();
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  page = Math.min(page, totalPages);
+  const pageDocs = filtered.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE);
+
+  content.innerHTML = `
+  <div class="page-header">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h1>Document Management</h1>
+        <p>Search, filter, and manage all processed documents.</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-secondary" onclick="Exporter.bulkExcel()">📊 Export All</button>
+        <a href="upload.html" class="btn btn-primary">+ Upload New</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <div class="filter-row">
+    <div class="search-bar" style="max-width:320px;">
+      <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="text" placeholder="Search invoice #, supplier..." id="search-input" value="${escHtml(filterState.search)}">
+    </div>
+    <select class="form-control" style="max-width:170px;" id="filter-type">
+      <option value="all">All Types</option>
+      <option value="Invoice">Invoice</option>
+      <option value="Purchase Order">Purchase Order</option>
+      <option value="Delivery Order">Delivery Order</option>
+      <option value="Receipt">Receipt</option>
+    </select>
+    <select class="form-control" style="max-width:170px;" id="filter-status">
+      <option value="all">All Statuses</option>
+      <option value="Draft">Draft</option>
+      <option value="Extracted">Extracted</option>
+      <option value="Under Review">Under Review</option>
+      <option value="Approved">Approved</option>
+      <option value="Rejected">Rejected</option>
+    </select>
+    <select class="form-control" style="max-width:200px;" id="filter-supplier">
+      <option value="all">All Suppliers</option>
+      ${suppliers.map(s=>`<option value="${escHtml(s)}">${escHtml(s)}</option>`).join('')}
+    </select>
+    <button class="btn btn-ghost btn-sm" onclick="resetFilters()">Clear Filters</button>
+  </div>
+
+  <!-- Bulk actions -->
+  <div id="bulk-bar" class="bulk-bar hidden">
+    <span class="count"><span id="sel-count">0</span> selected</span>
+    <button class="btn btn-secondary btn-sm" onclick="bulkExport()">📊 Export Selected</button>
+    <button class="btn btn-danger btn-sm" onclick="bulkDelete()">🗑️ Delete Selected</button>
+    <button class="btn btn-ghost btn-sm" onclick="clearSelection()">Clear</button>
+  </div>
+
+  <!-- Table -->
+  <div class="card">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="checkbox-cell"><input type="checkbox" id="select-all" onchange="toggleAll(this.checked)"></th>
+            <th onclick="sortBy('invoiceNo')" class="${filterState.sortKey==='invoiceNo'?'sorted':''}"><span class="th-sort">Document # ${sortArrow('invoiceNo')}</span></th>
+            <th onclick="sortBy('type')" class="${filterState.sortKey==='type'?'sorted':''}"><span class="th-sort">Type ${sortArrow('type')}</span></th>
+            <th onclick="sortBy('supplier')" class="${filterState.sortKey==='supplier'?'sorted':''}"><span class="th-sort">Supplier ${sortArrow('supplier')}</span></th>
+            <th onclick="sortBy('date')" class="${filterState.sortKey==='date'?'sorted':''}"><span class="th-sort">Date ${sortArrow('date')}</span></th>
+            <th onclick="sortBy('total')" class="${filterState.sortKey==='total'?'sorted':''}"><span class="th-sort">Amount ${sortArrow('total')}</span></th>
+            <th onclick="sortBy('confidence')" class="${filterState.sortKey==='confidence'?'sorted':''}"><span class="th-sort">Confidence ${sortArrow('confidence')}</span></th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="docs-tbody">
+          ${pageDocs.length ? pageDocs.map(d => `
+          <tr>
+            <td class="checkbox-cell"><input type="checkbox" class="row-check" data-id="${escHtml(d.id)}" ${selectedIds.has(d.id)?'checked':''} onchange="toggleRow('${escHtml(d.id)}',this.checked)"></td>
+            <td class="row-link" onclick="location.href='extraction.html?id=${encodeURIComponent(d.id)}'">
+              <div style="font-weight:700;">${escHtml(d.invoiceNo)}</div>
+              <div class="muted text-xs">${escHtml(d.fileName||'')}</div>
+            </td>
+            <td>${typeBadge(d.type)}</td>
+            <td>${escHtml(d.supplier)}</td>
+            <td class="muted">${fmtDate(d.date)}</td>
+            <td class="amount-cell">${fmt(d.total, d.currency)}</td>
+            <td>${confidenceBadge(d.confidence||0)}</td>
+            <td>${statusBadge(d.status)}</td>
+            <td>
+              <div style="display:flex;gap:4px;">
+                <button class="btn btn-ghost btn-icon btn-sm" title="Edit" onclick="location.href='extraction.html?id=${encodeURIComponent(d.id)}'">✏️</button>
+                <button class="btn btn-ghost btn-icon btn-sm" title="Export PDF" onclick='Exporter.pdf(Docs.get("${escHtml(d.id)}"))'>📄</button>
+                <button class="btn btn-ghost btn-icon btn-sm" title="Delete" style="color:var(--rose-500);" onclick="deleteDoc('${escHtml(d.id)}')">🗑️</button>
+              </div>
+            </td>
+          </tr>`).join('') : `<tr><td colspan="9" style="text-align:center;padding:40px;color:var(--text-muted);">No documents match your filters.</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+    <div class="pagination" id="pagination"></div>
+  </div>`;
+
+  renderPagination(totalPages, filtered.length);
+  bindFilterEvents();
+  updateBulkBar();
+}
+
+function sortArrow(key) {
+  if (filterState.sortKey !== key) return '';
+  return filterState.sortDir === 'asc' ? '↑' : '↓';
+}
+
+function sortBy(key) {
+  if (filterState.sortKey === key) filterState.sortDir = filterState.sortDir==='asc'?'desc':'asc';
+  else { filterState.sortKey = key; filterState.sortDir = 'asc'; }
+  renderPage();
+}
+
+function bindFilterEvents() {
+  document.getElementById('search-input').oninput = debounce(e => { filterState.search = e.target.value; page=1; renderPage(); }, 300);
+  document.getElementById('filter-type').value = filterState.type;
+  document.getElementById('filter-type').onchange = e => { filterState.type = e.target.value; page=1; renderPage(); };
+  document.getElementById('filter-status').value = filterState.status;
+  document.getElementById('filter-status').onchange = e => { filterState.status = e.target.value; page=1; renderPage(); };
+  document.getElementById('filter-supplier').value = filterState.supplier;
+  document.getElementById('filter-supplier').onchange = e => { filterState.supplier = e.target.value; page=1; renderPage(); };
+}
+
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(()=>fn(...a), ms); }; }
+
+function resetFilters() {
+  filterState = { search:'', type:'all', status:'all', supplier:'all', sortKey:'date', sortDir:'desc' };
+  page = 1; renderPage();
+}
+
+function renderPagination(totalPages, totalItems) {
+  const el = document.getElementById('pagination');
+  if (!el) return;
+  if (totalPages <= 1) { el.innerHTML = `<span class="text-xs text-muted">${totalItems} document(s)</span>`; return; }
+  let html = `<button class="page-btn" onclick="goPage(${page-1})" ${page===1?'disabled':''}>‹</button>`;
+  for (let i=1;i<=totalPages;i++) {
+    if (i===1 || i===totalPages || Math.abs(i-page)<=1) html += `<button class="page-btn ${i===page?'active':''}" onclick="goPage(${i})">${i}</button>`;
+    else if (Math.abs(i-page)===2) html += `<span style="padding:0 4px;color:var(--text-muted);">…</span>`;
+  }
+  html += `<button class="page-btn" onclick="goPage(${page+1})" ${page===totalPages?'disabled':''}>›</button>`;
+  el.innerHTML = html;
+}
+
+function goPage(p) { page = p; renderPage(); }
+
+// ── Selection ─────────────────────────────────────────────────
+function toggleAll(checked) {
+  const filtered = getFiltered();
+  if (checked) filtered.forEach(d => selectedIds.add(d.id));
+  else filtered.forEach(d => selectedIds.delete(d.id));
+  renderPage();
+}
+function toggleRow(id, checked) {
+  if (checked) selectedIds.add(id); else selectedIds.delete(id);
+  updateBulkBar();
+}
+function clearSelection() { selectedIds.clear(); renderPage(); }
+function updateBulkBar() {
+  const bar = document.getElementById('bulk-bar');
+  const count = document.getElementById('sel-count');
+  if (!bar) return;
+  bar.classList.toggle('hidden', selectedIds.size===0);
+  if (count) count.textContent = selectedIds.size;
+}
+
+function bulkExport() {
+  const docs = Docs.all().filter(d => selectedIds.has(d.id));
+  Exporter.excel(docs);
+}
+function bulkDelete() {
+  Modal.confirm('Delete documents', `Permanently delete ${selectedIds.size} document(s)? This cannot be undone.`, () => {
+    Docs.deleteMany([...selectedIds]);
+    Toast.success('Deleted', `${selectedIds.size} document(s) removed.`);
+    selectedIds.clear();
+    renderPage();
+  }, true);
+}
+function deleteDoc(id) {
+  Modal.confirm('Delete document', `Delete "${id}" permanently?`, () => {
+    Docs.delete(id);
+    selectedIds.delete(id);
+    Toast.success('Deleted', `${id} removed.`);
+    renderPage();
+  }, true);
+}
+</script>
+</body>
+</html>
